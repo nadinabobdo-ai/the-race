@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مغامرة الروبوتات الصديقة - نسخة السرعة القصوى</title>
+    <style>
+        :root {
+            --neon-blue: #00d9ff;
+            --neon-pink: #ff0077;
+            --neon-yellow: #f4ff00;
+            --bg-dark: #050508;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-dark);
+            color: white;
+            font-family: 'Segoe UI', Tahoma, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+            direction: rtl;
+        }
+
+        #game-container {
+            position: relative;
+            border: 4px solid #1a1a2e;
+            border-radius: 20px;
+            background: #000;
+            box-shadow: 0 0 60px rgba(0, 217, 255, 0.15);
+            transition: transform 0.3s ease;
+        }
+
+        canvas {
+            display: block;
+            border-radius: 16px;
+        }
+
+        .overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            text-align: center; z-index: 10;
+        }
+
+        .hidden { display: none !important; }
+
+        h1 {
+            font-size: 3.5rem;
+            margin-bottom: 0.5rem;
+            background: linear-gradient(45deg, var(--neon-blue), var(--neon-pink), var(--neon-yellow));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            filter: drop-shadow(0 0 10px rgba(0,217,255,0.5));
+        }
+
+        .instruction-box {
+            background: rgba(255, 255, 255, 0.03);
+            padding: 25px;
+            border-radius: 20px;
+            margin-bottom: 30px;
+            max-width: 80%;
+            border: 1px solid #333;
+            backdrop-filter: blur(5px);
+        }
+
+        button {
+            padding: 15px 40px;
+            font-size: 1.2rem;
+            background: transparent;
+            color: white;
+            border: 2px solid var(--neon-blue);
+            cursor: pointer;
+            border-radius: 50px;
+            font-weight: bold;
+            transition: all 0.3s;
+            box-shadow: 0 0 15px rgba(0, 217, 255, 0.3);
+        }
+
+        button:hover {
+            background: var(--neon-blue);
+            color: #000;
+            box-shadow: 0 0 40px var(--neon-blue);
+            transform: scale(1.05);
+        }
+
+        #ui-bar {
+            position: absolute;
+            top: 0; left: 0; width: 100%;
+            padding: 20px;
+            display: flex; justify-content: space-around;
+            background: linear-gradient(to bottom, rgba(0,0,0,0.9), transparent);
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 1.3rem;
+            direction: ltr;
+        }
+
+        .warp-active {
+            animation: warp-vibration 0.1s infinite;
+        }
+
+        @keyframes warp-vibration {
+            0% { transform: translate(1px, 1px); }
+            50% { transform: translate(-1px, -2px); }
+            100% { transform: translate(0px, 0px); }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas"></canvas>
+
+        <div id="ui-bar" class="hidden">
+            <div style="color: var(--neon-blue)">P1: <span id="p1-speed">0</span>%</div>
+            <div style="color: var(--neon-yellow)">LVL <span id="current-level">1</span></div>
+            <div id="warp-alert" style="color: #ff0000; font-weight: bold; visibility: hidden;">WARP ACTIVE!</div>
+            <div style="color: var(--neon-pink)">P2: <span id="p2-speed">0</span>%</div>
+        </div>
+
+        <div id="start-screen" class="overlay">
+            <h1>روبوتات السرعة القصوى 🚀</h1>
+            <div class="instruction-box">
+                <p>استعد لتجربة بصرية مذهلة!</p>
+                <strong>جديد:</strong> ابحث عن <b>بوابات الأبعاد</b> لزيادة السرعة الجنونية.<br>
+                حذار من <b>مناطق انعدام الجاذبية</b> حيث تتحرك العقبات!<br><br>
+                P1: الأسهم | P2: W,A,S,D
+            </div>
+            <button onclick="startGame()">ابدأ الرحلة الآن</button>
+        </div>
+
+        <div id="result-screen" class="overlay hidden">
+            <h1 id="result-title">انتهت المرحلة</h1>
+            <p id="result-msg" style="font-size: 1.2rem; margin-bottom: 30px;"></p>
+            <button id="next-btn" onclick="nextLevel()">المستوى التالي</button>
+            <button id="retry-btn" onclick="startGame()">إعادة</button>
+        </div>
+    </div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const WIDTH = 900;
+    const HEIGHT = 550;
+    canvas.width = WIDTH;
+    canvas.height = HEIGHT;
+
+    let gameActive = false;
+    let currentLevel = 1;
+    let startTime = 0;
+    let keys = {};
+    let p1, p2;
+    let obstacles = [];
+    let powerups = [];
+    let particles = [];
+    let portals = [];
+    let warpFactor = 0; // نظام السرعة البصرية
+
+    class Robot {
+        constructor(y, color) {
+            this.x = 100;
+            this.y = y;
+            this.color = color;
+            this.dist = 0;
+            this.speed = 0;
+            this.finished = null;
+            this.shield = 0;
+            this.boost = 0;
+            this.trail = [];
+        }
+
+        update(up, down, left, right) {
+            if (this.finished) return;
+
+            let accel = 0.5 + (this.boost > 0 ? 1.2 : 0) + (warpFactor * 0.5);
+            if (right) this.speed += accel;
+            else if (left) this.speed -= accel;
+            else this.speed *= 0.95;
+
+            if (up) this.y -= 6;
+            if (down) this.y += 6;
+
+            let maxLvlSpeed = 8 + (currentLevel * 0.8) + (warpFactor * 10);
+            this.speed = Math.max(-2, Math.min(this.speed, maxLvlSpeed));
+            this.dist += this.speed;
+
+            // حماية الحدود
+            this.y = Math.max(70, Math.min(this.y, HEIGHT - 70));
+
+            // التحديثات المؤقتة
+            if (this.boost > 0) this.boost--;
+            if (this.shield > 0) this.shield--;
+
+            // أثر الحركة (Trail)
+            this.trail.push({x: this.x, y: this.y, alpha: 1.0});
+            if (this.trail.length > 15) this.trail.shift();
+
+            // بوابات الأبعاد
+            portals.forEach(p => {
+                let px = p.worldX - this.dist + this.x;
+                if (Math.abs(px - this.x) < 50 && !p.activated) {
+                    p.activated = true;
+                    warpFactor = 1.0;
+                    setTimeout(() => warpFactor = 0, 3000);
+                    spawnParticles(this.x, this.y, "cyan", 30);
+                }
+            });
+
+            // العقبات
+            obstacles.forEach(obs => {
+                let ox = obs.worldX - this.dist + this.x;
+                // العقبات المتحركة في مستويات الجاذبية
+                let oy = obs.y + (obs.moving ? Math.sin(Date.now()/500) * 80 : 0);
+                
+                if (ox > 50 && ox < 150) {
+                    if (this.y + 15 > oy && this.y - 15 < oy + obs.h) {
+                        if (this.shield > 0) {
+                            this.shield = 0;
+                            spawnParticles(this.x, this.y, "white", 15);
+                        } else {
+                            this.speed = -5;
+                            this.dist -= 100;
+                            spawnParticles(this.x, this.y, "red", 20);
+                        }
+                    }
+                }
+            });
+
+            if (this.dist >= targetDist) this.finished = Date.now();
+        }
+
+        draw() {
+            // رسم الأثر
+            this.trail.forEach((t, i) => {
+                ctx.globalAlpha = t.alpha * (i / this.trail.length) * 0.5;
+                ctx.fillStyle = this.color;
+                ctx.fillRect(t.x - (this.trail.length - i)*2, t.y - 10, 20, 20);
+            });
+            ctx.globalAlpha = 1.0;
+
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            
+            // هالة السرعة
+            if (this.speed > 10) {
+                ctx.strokeStyle = "white";
+                ctx.setLineDash([5, 5]);
+                ctx.beginPath(); ctx.arc(0,0, 40, 0, Math.PI*2); ctx.stroke();
+            }
+
+            ctx.shadowBlur = 15; ctx.shadowColor = this.color;
+            ctx.fillStyle = this.color;
+            ctx.fillRect(-20, -20, 40, 40);
+            
+            // العين اللامعة
+            ctx.fillStyle = "white";
+            ctx.fillRect(8, -12, 8, 8);
+            ctx.restore();
+        }
+    }
+
+    function createWorld() {
+        obstacles = []; portals = []; powerups = [];
+        targetDist = 6000 + (currentLevel * 1500);
+        
+        for (let d = 1200; d < targetDist - 500; d += 800) {
+            // إضافة بوابات أبعاد
+            if (Math.random() > 0.6) portals.push({worldX: d - 400, activated: false});
+
+            let gap = 140 - (currentLevel * 5);
+            let mid = Math.random() * (HEIGHT - 300) + 150;
+            
+            obstacles.push({worldX: d, y: 0, h: mid - gap/2, moving: currentLevel > 2});
+            obstacles.push({worldX: d, y: mid + gap/2, h: HEIGHT, moving: currentLevel > 2});
+        }
+    }
+
+    function spawnParticles(x, y, color, count) {
+        for(let i=0; i<count; i++) {
+            particles.push({
+                x, y, 
+                vx: (Math.random()-0.5)*15, 
+                vy: (Math.random()-0.5)*15, 
+                life: 1.0, color
+            });
+        }
+    }
+
+    function gameLoop() {
+        if (!gameActive) return;
+
+        // تأثير الاهتزاز عند الـ Warp
+        if (warpFactor > 0) {
+            document.getElementById('game-container').classList.add('warp-active');
+            document.getElementById('warp-alert').style.visibility = 'visible';
+        } else {
+            document.getElementById('game-container').classList.remove('warp-active');
+            document.getElementById('warp-alert').style.visibility = 'hidden';
+        }
+
+        ctx.fillStyle = "#020205";
+        ctx.fillRect(0,0, WIDTH, HEIGHT);
+
+        // خطوط السرعة في الخلفية
+        ctx.strokeStyle = warpFactor > 0 ? "#333" : "#111";
+        for(let i=0; i<WIDTH; i+=100) {
+            let offset = (p1.dist * (1 + warpFactor)) % 100;
+            ctx.beginPath(); ctx.moveTo(i - offset, 0); ctx.lineTo(i - offset, HEIGHT); ctx.stroke();
+        }
+
+        // رسم البوابات
+        portals.forEach(p => {
+            let sx = p.worldX - p1.dist + p1.x;
+            if (sx > -100 && sx < WIDTH + 100) {
+                let grad = ctx.createLinearGradient(sx, 0, sx + 50, 0);
+                grad.addColorStop(0, "transparent");
+                grad.addColorStop(0.5, p.activated ? "white" : "cyan");
+                grad.addColorStop(1, "transparent");
+                ctx.fillStyle = grad;
+                ctx.fillRect(sx - 20, 0, 80, HEIGHT);
+            }
+        });
+
+        p1.update(keys['ArrowUp'], keys['ArrowDown'], keys['ArrowLeft'], keys['ArrowRight']);
+        p2.update(keys['KeyW'], keys['KeyS'], keys['KeyA'], keys['KeyD']);
+
+        // رسم العقبات
+        obstacles.forEach(obs => {
+            let sx = obs.worldX - p1.dist + p1.x;
+            let sy = obs.y + (obs.moving ? Math.sin(Date.now()/500) * 80 : 0);
+            if (sx > -50 && sx < WIDTH + 50) {
+                ctx.fillStyle = "#222";
+                ctx.strokeStyle = varColor(obs.moving);
+                ctx.lineWidth = 3;
+                ctx.fillRect(sx, sy, 20, obs.h);
+                ctx.strokeRect(sx, sy, 20, obs.h);
+            }
+        });
+
+        p1.draw();
+        let p2x = p1.x + (p2.dist - p1.dist);
+        ctx.save(); ctx.translate(p2x - p2.x, 0); p2.draw(); ctx.restore();
+
+        // الجزيئات
+        particles.forEach((p, i) => {
+            p.x += p.vx; p.y += p.vy; p.life -= 0.02;
+            if (p.life <= 0) particles.splice(i, 1);
+            ctx.fillStyle = p.color; ctx.globalAlpha = p.life;
+            ctx.fillRect(p.x, p.y, 4, 4);
+        });
+        ctx.globalAlpha = 1.0;
+
+        document.getElementById('p1-speed').innerText = Math.floor((p1.dist/targetDist)*100);
+        document.getElementById('p2-speed').innerText = Math.floor((p2.dist/targetDist)*100);
+        document.getElementById('current-level').innerText = currentLevel;
+
+        if (p1.finished && p2.finished) {
+            let diff = Math.abs(p1.finished - p2.finished) / 1000;
+            if (diff < 3.5) endGame("نجاح البعد!", `رائع! التوقيت بينكما ${diff.toFixed(2)}ث. استعد لما هو أصعب!`, true);
+            else endGame("فشل التزامن", "البوابات أغلقت لأن أحدكما تأخر كثيراً عن الآخر.");
+        }
+
+        requestAnimationFrame(gameLoop);
+    }
+
+    function varColor(moving) { return moving ? "var(--neon-yellow)" : "var(--neon-pink)"; }
+
+    function startGame() {
+        p1 = new Robot(150, '#00d9ff');
+        p2 = new Robot(400, '#ff0077');
+        createWorld();
+        gameActive = true;
+        document.getElementById('start-screen').classList.add('hidden');
+        document.getElementById('result-screen').classList.add('hidden');
+        document.getElementById('ui-bar').classList.remove('hidden');
+        requestAnimationFrame(gameLoop);
+    }
+
+    function nextLevel() { currentLevel++; startGame(); }
+
+    function endGame(title, msg, win) {
+        gameActive = false;
+        document.getElementById('result-screen').classList.remove('hidden');
+        document.getElementById('result-title').innerText = title;
+        document.getElementById('result-msg').innerText = msg;
+        document.getElementById('next-btn').style.display = win ? 'block' : 'none';
+    }
+
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+</script>
+</body>
+</html>
